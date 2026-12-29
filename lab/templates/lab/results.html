@@ -1,0 +1,226 @@
+{% extends "lab/base.html" %}
+{% load static %}
+
+{% block title %}Results {{ session.session_code }} | SynapseTest{% endblock %}
+
+{% block styles %}
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 28px; }
+.stats .card { margin: 0; padding: 18px; border-top: 6px solid var(--sky); }
+.stats .card:nth-child(2) { border-top-color: var(--sage); }
+.stats .card:nth-child(3) { border-top-color: var(--periwinkle); }
+.stats .card:nth-child(4) { border-top-color: var(--butter); }
+.stats strong { display: block; font: 500 1.7rem var(--mono); }
+.badge { color: #2C2926; display: inline-block; background: linear-gradient(135deg, var(--periwinkle), var(--lavender), var(--blush)); border-radius: 16px; padding: 18px 28px; text-align: center; margin-bottom: 28px; animation: pop .7s cubic-bezier(.2, 1.6, .4, 1) both; }
+.badge strong { display: block; font: 500 2.4rem var(--mono); }
+@keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.charts { display: grid; grid-template-columns: 1.6fr 1fr; gap: 28px; }
+.charts > * { min-width: 0; }
+.plot { position: relative; height: 290px; }
+@media (max-width: 680px) { .charts { grid-template-columns: 1fr; gap: 0; } }
+.score { display: grid; grid-template-columns: auto 1fr; gap: 32px; align-items: center; }
+.score b { display: block; font: 800 5rem/1 var(--serif); }
+.meter { height: 12px; background: var(--border); border-radius: 99px; overflow: hidden; margin-bottom: 10px; }
+.meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--sage), var(--periwinkle), var(--coral)); }
+.badges { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 0; padding: 0; list-style: none; }
+.badges li { background: var(--soft-butter); border-radius: 14px; padding: 10px 16px; }
+@media (max-width: 560px) { .score { grid-template-columns: 1fr; } }
+.actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-bottom: 28px; }
+@media (max-width: 680px) { .stats { grid-template-columns: 1fr 1fr; } }
+{% endblock %}
+
+{% block content %}
+<p class="kicker">Session {{ session.session_code }}
+  {% if session.is_synthetic_qa_run %}<span class="tag robot">Playwright synthetic run</span>{% else %}<span class="tag human">Human run</span>{% endif %}
+</p>
+<h1>Nice work, {{ session.nickname }}</h1>
+
+<section class="card">
+  <div class="score">
+    <div>Focus Score<b id="focus-score">{{ session.focus_score }}</b><span class="muted">out of 100</span></div>
+    <div>
+      {% for label, points, maximum in session.score_parts %}
+        <div><strong>{{ label }}</strong> {{ points }} / {{ maximum }}</div>
+        <div class="meter"><i style="width:{% widthratio points maximum 100 %}%"></i></div>
+      {% endfor %}
+    </div>
+  </div>
+  {% if session.badges %}
+  <ul class="badges">{% for name, why in session.badges %}<li><strong>{{ name }}</strong><br><span>{{ why }}</span></li>{% endfor %}</ul>
+  {% endif %}
+  <p class="muted">The Focus Score is a game score we made for friendly comparison. It is not a scientific or medical measure. Accuracy gives up to 50 points, speed up to 30 and a small Stroop slowdown up to 20.</p>
+  {% if rank %}<p><strong>Rank {{ rank.place }} of {{ rank.total }}</strong> in your friend circle.</p>{% endif %}
+  <form method="post" action="{% url 'challenge' session.session_code %}">
+    {% csrf_token %}
+    <button class="btn" type="submit">{% if session.circle %}See friend leaderboard{% else %}Challenge a friend{% endif %}</button>
+  </form>
+</section>
+
+<div class="badge">
+  Stroop Interference
+  <strong id="interference" data-value="{{ session.stroop_interference_ms|default_if_none:''|stringformat:'s' }}">{% if session.stroop_interference_ms is None %}No score{% else %}{{ session.stroop_interference_ms|floatformat:0 }} ms{% endif %}</strong>
+</div>
+
+<div class="stats">
+  <div class="card">Baseline Avg<strong id="baseline" data-value="{{ session.baseline_avg_ms|default_if_none:''|stringformat:'s' }}">{{ session.baseline_avg_ms|floatformat:0 }} ms</strong></div>
+  <div class="card">Congruent Avg<strong id="congruent" data-value="{{ session.congruent_avg_ms|default_if_none:''|stringformat:'s' }}">{% if session.congruent_avg_ms is None %}None{% else %}{{ session.congruent_avg_ms|floatformat:0 }} ms{% endif %}</strong></div>
+  <div class="card">Incongruent Avg<strong id="incongruent" data-value="{{ session.incongruent_avg_ms|default_if_none:''|stringformat:'s' }}">{% if session.incongruent_avg_ms is None %}None{% else %}{{ session.incongruent_avg_ms|floatformat:0 }} ms{% endif %}</strong></div>
+  <div class="card">Accuracy<strong id="accuracy" data-value="{{ session.accuracy_percent|stringformat:'s' }}">{{ session.accuracy_percent|floatformat:0 }}%</strong></div>
+</div>
+
+<div class="charts">
+  <section class="card reveal">
+    <h2>Congruent vs. Incongruent</h2>
+    <div class="plot"><canvas id="chart" role="img" aria-label="Bar chart of average reaction times. The values are in the cards on this page."></canvas></div>
+  </section>
+  <section class="card reveal">
+    <h2>Accuracy</h2>
+    <div class="plot"><canvas id="donut" role="img" aria-label="Share of correct Stroop answers"></canvas></div>
+  </section>
+</div>
+
+<section class="card reveal">
+  <h2>Your pace, trial by trial</h2>
+  <p class="muted">Sage is matching, periwinkle is mismatched, sky is baseline. A cross marks a wrong answer.</p>
+  <div class="plot"><canvas id="timeline" role="img" aria-label="Reaction time of every trial. The values are in the table below."></canvas></div>
+</section>
+
+<section class="card reveal">
+  <h2>How steady were you?</h2>
+  <p class="muted">Correct answers only. A smaller standard deviation means a steadier pace.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Group</th><th>Answers</th><th>Median</th><th>Fastest</th><th>Slowest</th><th>Std. dev.</th></tr></thead>
+      <tbody>
+        {% for row in spread %}
+        <tr><td>{{ row.label }}</td><td>{{ row.count }}</td>
+          <td class="mono">{{ row.median|floatformat:0|default:"None" }}</td>
+          <td class="mono">{{ row.fastest|floatformat:0|default:"None" }}</td>
+          <td class="mono">{{ row.slowest|floatformat:0|default:"None" }}</td>
+          <td class="mono">{{ row.sd|floatformat:0|default:"None" }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>What this means</h2>
+  <p>{{ interpretation }}</p>
+  <p class="muted">This is an educational demo, not a medical diagnosis. Thirteen trials are too few to say anything about your health. Your screen, keyboard and browser also change the numbers.</p>
+  <p class="muted">Formula: Stroop Interference Score (ms) = Mean Incongruent Reaction Time minus Mean Congruent Reaction Time. Only correct answers count toward the averages.</p>
+</section>
+
+<div class="actions">
+  <a class="btn" href="{% url 'experiment' %}">Try Again</a>
+  <button class="btn soft" id="copy" type="button">Copy Shareable Result Link</button>
+  <a class="btn soft" href="{% url 'trials_csv' session.session_code %}">Download CSV</a>
+  <span id="copy-status" class="muted" role="status"></span>
+</div>
+
+<section class="card">
+  <h2>Trial by trial</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>#</th><th>Type</th><th>Word</th><th>Ink</th><th>Choice</th><th>Correct</th><th>Time (ms)</th></tr></thead>
+      <tbody>
+        {% for trial in trials %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>{{ trial.get_trial_type_display }}</td>
+          <td>{{ trial.word_shown|default:"Circle" }}</td>
+          <td>{{ trial.ink_color|default:"Sage" }}</td>
+          <td>{{ trial.user_choice }}</td>
+          <td>{% if trial.is_correct %}Yes{% else %}No{% endif %}</td>
+          <td class="mono">{{ trial.reaction_time_ms|floatformat:1 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{{ chart_data|json_script:"chart-data" }}
+<script src="{% static 'lab/vendor/chart.umd.min.js' %}"></script>
+<script src="{% static 'lab/vendor/confetti.browser.js' %}"></script>
+<script>
+  const data = JSON.parse(document.getElementById("chart-data").textContent);
+  const colors = { baseline: "#9CCBE0", congruent: "#7FA99B", incongruent: "#7B8CDE" };
+  let charts = [];
+
+  function drawCharts() {
+    charts.forEach((chart) => chart.destroy());
+    Chart.defaults.color = css("--ink");
+    Chart.defaults.borderColor = css("--border");
+    Chart.defaults.font.family = "Manrope, sans-serif";
+    const base = { responsive: true, maintainAspectRatio: false, animation: calm ? false : { duration: 1100, easing: "easeOutQuart" } };
+    const msAxis = { beginAtZero: true, title: { display: true, text: "ms" } };
+
+    charts = [
+      new Chart(document.getElementById("chart"), {
+        type: "bar",
+        data: {
+          labels: ["Congruent", "Incongruent"],
+          datasets: [{ data: [data.congruent, data.incongruent], backgroundColor: [colors.congruent, colors.incongruent], borderRadius: 12 }],
+        },
+        options: { ...base, plugins: { legend: { display: false } }, scales: { y: msAxis } },
+      }),
+      new Chart(document.getElementById("donut"), {
+        type: "doughnut",
+        data: {
+          labels: ["Correct", "Wrong"],
+          datasets: [{ data: [data.accuracy, 100 - data.accuracy], backgroundColor: ["#E6B873", "#E8A5B8"], borderWidth: 0 }],
+        },
+        options: { ...base, cutout: "68%" },
+      }),
+      new Chart(document.getElementById("timeline"), {
+        type: "line",
+        data: {
+          labels: data.trials.map((_, i) => i + 1),
+          datasets: [{
+            data: data.trials.map((t) => t.ms),
+            borderColor: "#BBA7DD", borderWidth: 3, tension: .3, cubicInterpolationMode: "monotone", clip: false,
+            pointRadius: 7, pointBorderWidth: 3,
+            pointStyle: data.trials.map((t) => (t.correct ? "circle" : "crossRot")),
+            pointBackgroundColor: data.trials.map((t) => colors[t.type]),
+            pointBorderColor: data.trials.map((t) => (t.correct ? colors[t.type] : "#D9826C")),
+          }],
+        },
+        options: { ...base, plugins: { legend: { display: false } }, scales: { y: msAxis, x: { title: { display: true, text: "Trial" } } } },
+      }),
+    ];
+  }
+
+  // Count the numbers up from zero. The exact values stay in data-value.
+  if (!calm) {
+    ["interference", "baseline", "congruent", "incongruent", "accuracy"].forEach((id) => {
+      const element = document.getElementById(id);
+      if (element.dataset.value === "") return;
+      const unit = id === "accuracy" ? "%" : " ms";
+      const state = { n: 0 };
+      gsap.to(state, {
+        n: Number(element.dataset.value), duration: 1.2, ease: "power2.out",
+        onUpdate() { element.textContent = Math.round(state.n) + unit; },
+      });
+    });
+    if (data.accuracy === 100) {
+      confetti({ particleCount: 110, spread: 80, origin: { y: .35 }, colors: ["#D9826C", "#7FA99B", "#7B8CDE", "#E6B873", "#E8A5B8"] });
+    }
+  }
+
+  document.fonts.ready.then(drawCharts);
+  document.addEventListener("themechange", drawCharts);
+
+  document.getElementById("copy").addEventListener("click", async () => {
+    const status = document.getElementById("copy-status");
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      status.textContent = "Link copied.";
+    } catch (error) {
+      // Some browsers block the clipboard on plain http.
+      window.prompt("Copy this link:", window.location.href);
+    }
+  });
+</script>
+{% endblock %}

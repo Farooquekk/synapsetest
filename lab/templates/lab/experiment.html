@@ -1,0 +1,312 @@
+{% extends "lab/base.html" %}
+
+{% block title %}Experiment | SynapseTest{% endblock %}
+
+{% block styles %}
+#lab { text-align: center; user-select: none; touch-action: manipulation; }
+#dots { display: flex; justify-content: center; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: var(--border); }
+.dot.done { background: var(--sage); }
+.dot.wrong { background: var(--blush); }
+.dot.now { background: var(--coral); transform: scale(1.35); }
+#stage { background: #FFFDF9; border: 1px solid #E6DFD3; border-radius: 16px; position: relative; overflow: hidden; min-height: 270px; display: flex; align-items: center; justify-content: center; }
+#circle { width: 190px; height: 190px; border-radius: 50%; border: 3px dashed #CFC5B6; background: transparent; cursor: pointer; font: 500 1rem var(--sans); color: #6E665E; }
+#circle.go { background: var(--sage); border-color: var(--sage); color: #2C2926; }
+#word { font: 800 clamp(3.2rem, 14vw, 5.5rem) var(--serif); letter-spacing: .05em; }
+.ring { position: absolute; width: 90px; height: 90px; border-radius: 50%; border: 4px solid var(--coral); pointer-events: none; animation: ring .45s ease-out forwards; }
+@keyframes ring { from { transform: scale(.4); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+#choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 12px; }
+.choice { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; }
+.key { font: 500 .8rem var(--mono); color: var(--muted); }
+.choice.pressed { transform: translateY(4px); box-shadow: 0 1px 0 var(--border); background: var(--soft-peri); }
+.modes { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin: 0 0 20px; border: 0; padding: 0; }
+.modes label { border: 2px solid var(--border); border-radius: 12px; padding: 10px 18px; cursor: pointer; font-weight: 700; }
+.invite { background: var(--soft-butter); border-radius: 12px; padding: 10px; }
+#message { min-height: 1.7em; margin: 16px 0 0; }
+@media (max-width: 560px) { #choices { grid-template-columns: 1fr 1fr; } }
+{% endblock %}
+
+{% block content %}
+<section id="lab" class="card">
+  <div id="intro">
+    {% if circle %}<p class="invite">You were challenged. Your score will join this friend leaderboard.</p>{% endif %}
+    <p class="kicker">Phase 1 of 2</p>
+    <h2>Baseline reaction time</h2>
+    <p>Wait for the circle to turn sage green. Then press <strong>Space</strong> or tap it.<br>There are 3 trials. Do not press early.</p>
+    <fieldset class="modes" aria-label="Test length">
+      <label><input type="radio" name="mode" value="quick" checked> Quick: 10 color trials</label>
+      <label><input type="radio" name="mode" value="full"> Full: 24 color trials</label>
+    </fieldset>
+    <button class="btn" id="begin">Begin</button>
+  </div>
+
+  <div id="break" hidden>
+    <p class="kicker">Phase 2 of 2</p>
+    <h2>Name the ink, not the word</h2>
+    <p>Choose the color the word is printed in. Be quick and be accurate.<br>Keys: <strong>R</strong> red, <strong>B</strong> blue, <strong>G</strong> green, <strong>Y</strong> yellow. </p>
+    <p id="practice-note" class="muted">New to this? Try 4 practice words first. They are not scored.</p>
+    <button class="btn soft" id="practice">Practice first</button>
+    <button class="btn" id="begin-stroop">Start color task</button>
+  </div>
+
+  <div id="trial" hidden>
+    <p class="kicker" id="counter"></p>
+    <div id="dots" aria-hidden="true"></div>
+    <div id="stage" data-state="waiting">
+      <button id="circle" type="button">Wait</button>
+      <div id="word" hidden></div>
+    </div>
+    <div id="choices" hidden>
+      <button class="btn soft choice" type="button" data-color="RED"><span class="swatch" style="background:#B3382C"></span>Red<span class="key">R</span></button>
+      <button class="btn soft choice" type="button" data-color="BLUE"><span class="swatch" style="background:#2456A6"></span>Blue<span class="key">B</span></button>
+      <button class="btn soft choice" type="button" data-color="GREEN"><span class="swatch" style="background:#2F7A45"></span>Green<span class="key">G</span></button>
+      <button class="btn soft choice" type="button" data-color="YELLOW"><span class="swatch" style="background:#A87B00"></span>Yellow<span class="key">Y</span></button>
+    </div>
+    <p id="message" class="muted" role="status"></p>
+  </div>
+
+  <div id="saving" hidden>
+    <h2 id="save-title">Saving your results</h2>
+    <p id="save-message" class="muted">This takes a moment.</p>
+    <button class="btn" id="retry" hidden>Try saving again</button>
+  </div>
+</section>
+{% csrf_token %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const INKS = { RED: "#B3382C", BLUE: "#2456A6", GREEN: "#2F7A45", YELLOW: "#A87B00" };
+  const NAMES = Object.keys(INKS);
+  const KEYS = { r: "RED", b: "BLUE", g: "GREEN", y: "YELLOW" };
+  const BASELINE_COUNT = 3;
+
+  const $ = (id) => document.getElementById(id);
+  const stage = $("stage"), circle = $("circle"), word = $("word"), message = $("message");
+
+  const results = [];
+  let phase = "intro";      // intro, baseline, stroop or saving
+  let index = 0;            // trial number inside the current phase
+  let startTime = null;     // set only while a stimulus is on screen
+  let timer = null;
+  let frame = null;
+  let stroopList = [];
+  let mode = "quick";
+  const PAIRS = { quick: 5, full: 12 };
+  const circleCode = "{{ circle.code|default:'' }}";
+
+  function shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+  // Equal numbers of matching and mismatched words in random order.
+  function makeStroopList(pairs) {
+    const list = [];
+    for (let i = 0; i < pairs; i++) {
+      const same = pick(NAMES);
+      list.push({ trial_type: "congruent", word_shown: same, ink_color: same });
+      const ink = pick(NAMES);
+      const other = pick(NAMES.filter((name) => name !== ink));
+      list.push({ trial_type: "incongruent", word_shown: other, ink_color: ink });
+    }
+    return shuffle(list);
+  }
+
+  function drawDots(total) {
+    $("dots").innerHTML = "";
+    for (let i = 0; i < total; i++) {
+      const dot = document.createElement("span");
+      const trial = results[results.length - index + i];
+      const wrong = phase === "stroop" && i < index && trial.user_choice !== trial.ink_color;
+      dot.className = "dot" + (wrong ? " wrong" : i < index ? " done" : i === index ? " now" : "");
+      $("dots").appendChild(dot);
+    }
+  }
+
+  function ripple() {
+    const ring = document.createElement("span");
+    ring.className = "ring";
+    stage.appendChild(ring);
+    setTimeout(() => ring.remove(), 500);
+  }
+
+  function clearStimulus() {
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    startTime = null;
+    stage.dataset.state = "waiting";
+    circle.classList.remove("go");
+    circle.textContent = "Wait";
+    word.textContent = "";
+  }
+
+  // Start the clock in the same frame that the stimulus is drawn.
+  function showStimulus(draw) {
+    frame = requestAnimationFrame(() => {
+      draw();
+      startTime = performance.now();
+      stage.dataset.state = "go";
+    });
+  }
+
+  function nextBaseline() {
+    clearStimulus();
+    drawDots(BASELINE_COUNT);
+    $("counter").textContent = `Baseline ${index + 1} of ${BASELINE_COUNT}`;
+    timer = setTimeout(() => showStimulus(() => {
+      circle.classList.add("go");
+      circle.textContent = "Now!";
+    }), 800 + Math.random() * 1000);
+  }
+
+  function nextStroop() {
+    clearStimulus();
+    drawDots(stroopList.length);
+    $("counter").textContent = `${phase === "practice" ? "Practice" : "Stroop"} ${index + 1} of ${stroopList.length}`;
+    timer = setTimeout(() => showStimulus(() => {
+      word.textContent = stroopList[index].word_shown;
+      word.style.color = INKS[stroopList[index].ink_color];
+    }), 400);
+  }
+
+  function baselineResponse() {
+    if (phase !== "baseline") return;
+    if (startTime === null) {
+      message.textContent = "Too early. Wait for the green circle.";
+      nextBaseline();
+      return;
+    }
+    const time = performance.now() - startTime;
+    ripple();
+    results.push({ trial_type: "baseline", reaction_time_ms: time });
+    message.textContent = `${Math.round(time)} ms`;
+    index++;
+    if (index < BASELINE_COUNT) {
+      nextBaseline();
+    } else {
+      clearStimulus();
+      phase = "intro";
+      $("trial").hidden = true;
+      $("break").hidden = false;
+    }
+  }
+
+  const inColorTask = () => phase === "stroop" || phase === "practice";
+
+  function stroopResponse(color) {
+    if (!inColorTask() || startTime === null) return;
+    const time = performance.now() - startTime;
+    ripple();
+    if (phase === "stroop") {
+      results.push({ ...stroopList[index], user_choice: color, reaction_time_ms: time });
+    }
+    const correct = color === stroopList[index].ink_color;
+    message.textContent = `${correct ? "Correct." : "Not quite."} ${Math.round(time)} ms`;
+    const button = document.querySelector(`.choice[data-color="${color}"]`);
+    button.classList.add("pressed");
+    setTimeout(() => button.classList.remove("pressed"), 160);
+    index++;
+    if (index < stroopList.length) {
+      nextStroop();
+    } else if (phase === "practice") {
+      clearStimulus();
+      phase = "intro";
+      $("trial").hidden = true;
+      $("break").hidden = false;
+      $("practice-note").textContent = "Practice done. The next round counts.";
+    } else {
+      clearStimulus();
+      save();
+    }
+  }
+
+  async function save() {
+    phase = "saving";
+    $("trial").hidden = true;
+    $("saving").hidden = false;
+    $("retry").hidden = true;
+    $("save-title").textContent = "Saving your results";
+    $("save-message").textContent = "This takes a moment.";
+    try {
+      const response = await fetch("{% url 'save_session' %}", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value,
+        },
+        // Automated browsers set navigator.webdriver, so test runs label themselves.
+        body: JSON.stringify({ trials: results, mode, circle: circleCode, is_synthetic: navigator.webdriver === true }),
+      });
+      if (!response.ok) throw new Error("Save failed");
+      const data = await response.json();
+      window.location.assign(data.results_url);
+    } catch (error) {
+      $("save-title").textContent = "We could not save your results";
+      $("save-message").textContent = "Check that the server is running, then try again.";
+      $("retry").hidden = false;
+    }
+  }
+
+  $("begin").addEventListener("click", () => {
+    phase = "baseline";
+    mode = document.querySelector("[name=mode]:checked").value;
+    index = 0;
+    $("intro").hidden = true;
+    $("trial").hidden = false;
+    nextBaseline();
+  });
+
+  function startColors(practice) {
+    phase = practice ? "practice" : "stroop";
+    index = 0;
+    stroopList = practice ? makeStroopList(2) : makeStroopList(PAIRS[mode]);
+    $("break").hidden = true;
+    $("trial").hidden = false;
+    circle.hidden = true;
+    word.hidden = false;
+    $("choices").hidden = false;
+    message.textContent = "Pick the ink color.";
+    nextStroop();
+  }
+
+  $("practice").addEventListener("click", () => startColors(true));
+  $("begin-stroop").addEventListener("click", () => startColors(false));
+
+  $("retry").addEventListener("click", save);
+
+  // pointerdown fires sooner than click. The click handler covers the Enter key.
+  function onPress(element, action) {
+    element.addEventListener("pointerdown", (event) => { if (event.button === 0) action(); });
+    element.addEventListener("click", (event) => { if (event.detail === 0) action(); });
+  }
+
+  onPress(circle, baselineResponse);
+  document.querySelectorAll(".choice").forEach((button) => {
+    onPress(button, () => stroopResponse(button.dataset.color));
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (phase === "baseline" && event.code === "Space") {
+      event.preventDefault();
+      baselineResponse();
+    } else if (inColorTask() && KEYS[event.key.toLowerCase()]) {
+      stroopResponse(KEYS[event.key.toLowerCase()]);
+    }
+  });
+
+  // A hidden tab would ruin the timing, so we restart that trial.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (phase === "baseline") nextBaseline();
+    if (inColorTask()) nextStroop();
+  });
+</script>
+{% endblock %}

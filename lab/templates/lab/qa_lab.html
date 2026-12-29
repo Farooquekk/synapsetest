@@ -1,0 +1,106 @@
+{% extends "lab/base.html" %}
+{% load static %}
+
+{% block styles %}
+.flow { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 20px; padding: 0; list-style: none; }
+.flow li { flex: 1 1 130px; border-radius: 14px; padding: 14px; text-align: center; color: #2C2926; font-weight: 700; background: var(--sky); }
+.flow li:nth-child(2) { background: var(--lavender); }
+.flow li:nth-child(3) { background: var(--blush); }
+.flow li:nth-child(4) { background: var(--butter); }
+.flow li:nth-child(5) { background: var(--sage); }
+.plot { position: relative; height: 290px; }
+{% endblock %}
+
+{% block title %}QA Lab | SynapseTest{% endblock %}
+
+{% block content %}
+<p class="kicker">QA verification</p>
+<h1>We test the stopwatch before we trust it.</h1>
+
+<section class="card">
+  <h2>Why this matters</h2>
+  <p>The Stroop effect is a difference measured in milliseconds. A bug in the timer, the save step or the formula could create an effect that is not there, or hide one that is. Automated checks make the measurement repeatable, so others can run the same test and compare.</p>
+</section>
+
+<section class="card">
+  <h2>The Synthetic Human Subject</h2>
+  <ol class="flow" aria-label="Test pipeline">
+    <li>Robot reacts</li><li>Browser times it</li><li>Django scores it</li><li>Page shows it</li><li>Test compares</li>
+  </ol>
+  <p>A Playwright script takes the experiment like a person would, but with delays we choose in advance.</p>
+  <ol>
+    <li>It waits for each stimulus to appear.</li>
+    <li>It reads the ink color from the screen.</li>
+    <li>It pauses about <span class="mono">250 ms</span> on matching words and <span class="mono">650 ms</span> on mismatched words.</li>
+    <li>It checks that accuracy is 100% and the interference score is above <span class="mono">250 ms</span>. The planned gap is about <span class="mono">400 ms</span>.</li>
+    <li>It checks that each average is within <span class="mono">100 ms</span> of the pause it chose.</li>
+  </ol>
+  <p class="mono">python tests/verify_synapsetest.py</p>
+  <p class="muted">What it does not prove: it cannot measure the delay of your screen, keyboard or mouse. It checks the software, not the hardware.</p>
+</section>
+
+{% if chart_data %}
+<section class="card reveal">
+  <h2>Interference across recent sessions</h2>
+  <p class="muted">Butter bars are Playwright runs, which should sit near 400 ms. Sage bars are people.</p>
+  <div class="plot"><canvas id="history" role="img" aria-label="Interference score of recent sessions. The values are in the table below."></canvas></div>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Recent sessions</h2>
+  {% if sessions %}
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Session</th><th>Run type</th><th>Saved (UTC)</th><th>Accuracy</th><th>Interference</th></tr></thead>
+      <tbody>
+        {% for s in sessions %}
+        <tr>
+          <td><a class="mono" href="{% url 'results' s.session_code %}">{{ s.session_code }}</a></td>
+          <td>{% if s.is_synthetic_qa_run %}<span class="tag robot">Playwright synthetic</span>{% else %}<span class="tag human">Human</span>{% endif %}</td>
+          <td>{{ s.created_at|date:"Y-m-d H:i" }}</td>
+          <td class="mono">{{ s.accuracy_percent|floatformat:0 }}%</td>
+          <td class="mono">{% if s.stroop_interference_ms is None %}No score{% else %}{{ s.stroop_interference_ms|floatformat:0 }} ms{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No sessions yet. <a href="{% url 'experiment' %}">Run the first one.</a></p>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+{{ chart_data|json_script:"chart-data" }}
+<script src="{% static 'lab/vendor/chart.umd.min.js' %}"></script>
+<script>
+  if (!calm) {
+    gsap.from(".flow li", { y: 20, opacity: 0, stagger: .18, duration: .5 });
+  }
+  const sessions = JSON.parse(document.getElementById("chart-data").textContent);
+  let history_chart = null;
+  function drawHistory() {
+    const canvas = document.getElementById("history");
+    if (!canvas) return;
+    if (history_chart) history_chart.destroy();
+    Chart.defaults.color = css("--ink");
+    Chart.defaults.borderColor = css("--border");
+    history_chart = new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels: sessions.map((s) => s.code),
+        datasets: [{ data: sessions.map((s) => s.score), backgroundColor: sessions.map((s) => (s.synthetic ? "#E6B873" : "#7FA99B")), borderRadius: 8, maxBarThickness: 48 }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: calm ? false : undefined,
+        plugins: { legend: { display: false } },
+        scales: { y: { title: { display: true, text: "ms" } } },
+      },
+    });
+  }
+  drawHistory();
+  document.addEventListener("themechange", drawHistory);
+</script>
+{% endblock %}

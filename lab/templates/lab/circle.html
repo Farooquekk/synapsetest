@@ -1,0 +1,49 @@
+{% extends "lab/base.html" %}
+
+{% block title %}Friend leaderboard | SynapseTest{% endblock %}
+
+{% block content %}
+<p class="kicker">Friend circle {{ circle.code }}</p>
+<h1>Who kept the coolest head?</h1>
+
+<section class="card">
+  <p>Send this page to your friends. Each person gets a random nickname.</p>
+  <p><button class="btn soft" id="invite" type="button">Copy invite link</button> <span id="invite-status" class="muted" role="status"></span></p>
+  <a class="btn" href="{% url 'experiment' %}?circle={{ circle.code }}">Take the test</a>
+</section>
+
+<section class="card">
+  <h2>Leaderboard</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Rank</th><th>Player</th><th>Focus Score</th><th>Accuracy</th><th>Slowdown</th><th>Mode</th></tr></thead>
+      <tbody id="board">
+        {% for s in members %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td><a href="{% url 'results' s.session_code %}">{{ s.nickname }}</a>{% if s.is_synthetic_qa_run %} <span class="tag robot">robot</span>{% endif %}</td>
+          <td><strong>{{ s.focus_score }}</strong></td>
+          <td>{{ s.accuracy_percent|floatformat:0 }}%</td>
+          <td>{% if s.stroop_interference_ms is None %}No score{% else %}{{ s.stroop_interference_ms|floatformat:0 }} ms{% endif %}</td>
+          <td>{{ s.get_mode_display }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Refresh to see new scores. For a fair match, pick the same mode and use the same kind of device.</p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.getElementById("invite").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      document.getElementById("invite-status").textContent = "Link copied.";
+    } catch (error) {
+      window.prompt("Copy this link:", window.location.href);
+    }
+  });
+</script>
+{% endblock %}
