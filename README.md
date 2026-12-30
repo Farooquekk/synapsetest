@@ -8,7 +8,7 @@
 
 **A browser-based cognitive neuroscience lab with automated QA timing verification**
 
-[Overview](#overview) • [Methodology](#methodology) • [Architecture](#project-architecture) • [Quick Start](#quick-start) • [Screenshots](#screenshots) • [References](#references)
+[Overview](#overview) • [Features](#features) • [Methodology](#methodology) • [Scoring](#scoring-and-formulas) • [Architecture](#project-architecture) • [Quick Start](#quick-start) • [Screenshots](#screenshots) • [Roadmap](#roadmap) • [References](#references)
 
 </div>
 
@@ -36,6 +36,18 @@ Human reading is fast and largely automatic. When a color word is printed in a c
 
 Measuring that slowdown in a browser has a catch: interference is often measured in tens or hundreds of milliseconds. A bug in event timing, serialization, rounding, or server aggregation can produce believable numbers that are scientifically wrong.
 
+## Features
+
+| Area | What you get |
+| :--- | :--- |
+| Experiment | Baseline task, optional practice, Quick and Full modes, keyboard and touch input |
+| Feedback | Correct or wrong after each color answer, with time in milliseconds |
+| Results | Averages, accuracy, Stroop interference, three charts and every raw trial |
+| Analysis | Median, fastest, slowest and standard deviation, plus CSV download |
+| Friends | Shareable leaderboard with random nicknames |
+| QA Lab | Human runs and synthetic runs shown separately |
+| Design | Light and dark pastel themes, reduced motion support |
+
 ## Research Questions
 
 1. How fast does a participant respond to a simple visual onset signal (baseline reaction time)?
@@ -55,17 +67,51 @@ Measuring that slowdown in a browser has a catch: interference is often measured
    - Example: `780 ms - 620 ms = 160 ms`
 7. **Results, friends, and QA Lab:** View averages, steadiness stats, three charts, raw trial rows, CSV export, Focus Score (accuracy 50, speed 30, small Stroop slowdown 20), badges, friend challenge links with random nicknames, and the QA Lab view separating synthetic runs from human sessions.
 
+## Scoring and Formulas
+
+```text
+Interference (ms) = Mean Incongruent RT - Mean Congruent RT
+Accuracy (%)      = Correct color answers / Color trials x 100
+Focus Score       = Accuracy (max 50) + Speed (max 30) + Control (max 20)
+```
+
+| Part | Full points | Zero points |
+| :--- | :--- | :--- |
+| Accuracy (50) | 100% correct | 0% correct |
+| Speed (30) | Color average of 500 ms or faster | 1500 ms or slower |
+| Control (20) | No slowdown on mismatched words | 400 ms slowdown or more |
+
+| Badge | How to earn it |
+| :--- | :--- |
+| Sharp Eye | 100% accuracy |
+| Cool Head | Slowdown under 100 ms with at least 90% accuracy |
+| Quick Hands | Baseline average under 300 ms |
+
+The Focus Score and badges are for fun. They are not scientific measures.
+
+## Routes
+
+| Route | Purpose |
+| :--- | :--- |
+| `/` | Landing page |
+| `/experiment/` | Test runner |
+| `/api/sessions/save/` | Saves a finished session (POST) |
+| `/results/<session_code>/` | Results dashboard |
+| `/results/<session_code>/trials.csv` | Raw trial download |
+| `/circle/<code>/` | Friend leaderboard |
+| `/qa-lab/` | QA verification page |
+
 ## Tech Stack and Tools
 
 | Layer | Tools | Notes |
 | :--- | :--- | :--- |
-| Backend | ![Django](https://img.shields.io/badge/Django-092E20?style=flat-square&logo=django&logoColor=white) | Models, views, server scoring, Django / Jinja2-style templates |
+| Backend | ![Django](https://img.shields.io/badge/Django-092E20?style=flat-square&logo=django&logoColor=white) | Models, views, server scoring, Django templates |
 | Database | ![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white) | Local storage for sessions, trials, and friend circles |
 | Frontend | ![HTML5](https://img.shields.io/badge/HTML5-E34F26?style=flat-square&logo=html5&logoColor=white) ![CSS3](https://img.shields.io/badge/CSS3-1572B6?style=flat-square&logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black) | Pastel light and dark themes, keyboard and touch input |
 | Charts & Motion | **Chart.js** (MIT), **GSAP**, **canvas-confetti** (ISC) | Bundled under `lab/static` for offline demos |
 | Fonts | **Bricolage Grotesque**, **Manrope**, **DM Mono** | Bundled locally (OFL) |
 | QA Automation | ![Playwright](https://img.shields.io/badge/Playwright-2EAD33?style=flat-square&logo=playwright&logoColor=white) **Chromium** | Synthetic Human Subject and friend-circle join checks |
-| Workflow | ![Git](https://img.shields.io/badge/Git-F05032?style=flat-square&logo=git&logoColor=white) ![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github&logoColor=white) ![VS Code](https://img.shields.io/badge/VS%20Code-007ACC?style=flat-square&logo=visual-studio-code&logoColor=white) **Claude** | Version control, editing, and AI coding support |
+| Workflow | ![Git](https://img.shields.io/badge/Git-F05032?style=flat-square&logo=git&logoColor=white) ![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github&logoColor=white) ![VS Code](https://img.shields.io/badge/VS%20Code-007ACC?style=flat-square&logo=visual-studio-code&logoColor=white) **Claude, Gemini, GPT** | Version control, editing, and help from AI assistants with code and testing |
 
 ## Project Architecture
 
@@ -79,7 +125,7 @@ synapsetest/
 │   ├── views.py              # Test flow, server scoring, CSV export, QA Lab
 │   ├── urls.py
 │   ├── templates/lab/        # Home, experiment, results, QA Lab templates
-│   └── static/               # Local Chart.js, GSAP, confetti, fonts, CSS/JS
+│   └── static/               # Logo, local Chart.js, GSAP, confetti and fonts
 └── tests/
     └── verify_synapsetest.py # Playwright synthetic runner and assertions
 ```
@@ -114,6 +160,13 @@ The script waits **250 ms** on matching trials and **650 ms** on mismatched tria
 - Each average stays within 100 ms of its target pause
 - The results page loads and the chart is visible
 
+To watch the robot take the test in a real window:
+
+```bash
+HEADED=1 python tests/verify_synapsetest.py
+# Windows PowerShell: $env:HEADED=1; python tests/verify_synapsetest.py
+```
+
 ## Screenshots
 
 | Light Landing | Dark Landing | Landing Pathways |
@@ -144,12 +197,21 @@ The script waits **250 ms** on matching trials and **650 ms** on mismatched tria
 - **Anti-cheat and synthetic tags:** Client-side reaction times can be spoofed by a determined user, and synthetic run labels rely on browser reporting rather than cryptographic proof.
 - **Privacy:** No names, emails, or account credentials are collected; friend leaderboards use random nicknames. Anyone with a result link or access to QA Lab can view that session. Friend links work across devices once deployed online.
 
+## Roadmap
+
+- Host a public live demo
+- Add more trials and neutral words for a stronger measurement
+- Split leaderboards by Quick and Full mode
+- Stop the Focus Score from rewarding deliberately slow matching answers
+- Add progress tracking and other tasks such as Flanker, Go/No-Go and N-back
+- Add Urdu and Sindhi
+
 ## References
 
 ### Neuroscience & Cognitive Psychology
 - Stroop, J. R. (1935). Studies of interference in serial verbal reactions. *Journal of Experimental Psychology*, 18, 643-662. https://doi.org/10.1037/h0054651
-- MacLeod, C. M. (1991). Half a century of research on the Stroop effect: An integrative review. *Psychological Bulletin*, 109(2), 163-203.
-- Posner, M. I., & Snyder, C. R. R. (1975). Attention and cognitive control. In *Information Processing and Cognition: The Loyola Symposium*.
+- MacLeod, C. M. (1991). Half a century of research on the Stroop effect: An integrative review. *Psychological Bulletin*, 109(2), 163-203. https://doi.org/10.1037/0033-2909.109.2.163
+- Posner, M. I., & Snyder, C. R. R. (1975). Attention and cognitive control. In R. L. Solso (Ed.), *Information Processing and Cognition: The Loyola Symposium*.
 
 ### Web Timing & QA Automation
 - MDN Web Docs: `performance.now()` and High Resolution Time API. https://developer.mozilla.org/en-US/docs/Web/API/Performance/now
